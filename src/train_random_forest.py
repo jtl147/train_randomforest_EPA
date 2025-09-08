@@ -51,3 +51,24 @@ REQUIRED_TIME_COL = "datetimeEpoch"
 TEST_SIZE = 0.2
 RANDOM_STATE = 42
 N_ESTIMATORS = 300
+
+# -----------------------------
+# I/O
+# -----------------------------
+def ensure_dirs(paths: List[str]) -> None:
+    """Create directories if missing."""
+    for p in paths:
+        os.makedirs(p, exist_ok=True)
+
+
+def load_dataset(csv_path: str) -> pd.DataFrame:
+    """Load dataset and validate required columns."""
+    df = pd.read_csv(csv_path)
+    if REQUIRED_TIME_COL not in df.columns:
+        raise KeyError(
+            f"Missing required time column '{REQUIRED_TIME_COL}'. "
+            f"Columns (first 12): {list(df.columns)[:12]}"
+        )
+    if TARGET not in df.columns:
+        raise KeyError(f"Missing target column '{TARGET}'.")
+    return df
