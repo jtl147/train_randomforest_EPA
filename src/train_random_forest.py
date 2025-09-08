@@ -72,3 +72,34 @@ def load_dataset(csv_path: str) -> pd.DataFrame:
     if TARGET not in df.columns:
         raise KeyError(f"Missing target column '{TARGET}'.")
     return df
+
+# -----------------------------
+# Time features
+# -----------------------------
+def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Convert `datetimeEpoch` (seconds) to UTC datetime and add complementary
+    features only if not already present:
+      - hour (0..23)
+      - cyclic encodings for month/dayOfWeek/hour: *_sin, *_cos
+    """
+    out = df.copy()
+    dt = pd.to_datetime(out[REQUIRED_TIME_COL], unit="s", utc=True)
+
+    if "hour" not in out.columns:
+        out["hour"] = dt.dt.hour
+
+    def add_cyclical(col_name: str, period: int) -> None:
+        sin_name, cos_name = f"{col_name}_sin", f"{col_name}_cos"
+        if col_name in out.columns and sin_name not in out.columns and cos_name not in out.columns:
+            out[sin_name] = np.sin(2 * np.pi * out[col_name] / period)
+            out[cos_name] = np.cos(2 * np.pi * out[col_name] / period)
+
+    if "month" in out.columns:
+        add_cyclical("month", 12)
+    if "dayOfWeek" in out.columns:
+        add_cyclical("dayOfWeek", 7)
+    if "hour" in out.columns:
+        add_cyclical("hour", 24)
+
+    return out
