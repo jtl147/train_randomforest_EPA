@@ -103,3 +103,24 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
         add_cyclical("hour", 24)
 
     return out
+
+# -----------------------------
+# Features / target
+# -----------------------------
+def split_features_target(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
+    """Return X (features) and y (target)."""
+    X = df.drop(columns=[TARGET])
+    y = df[TARGET]
+    return X, y
+
+def select_feature_types(X: pd.DataFrame) -> Tuple[List[str], List[str]]:
+    """Return numeric and non-numeric column names."""
+    numeric_cols = X.select_dtypes(include=[np.number]).columns.tolist()
+    categorical_cols = X.select_dtypes(exclude=[np.number]).columns.tolist()
+    return numeric_cols, categorical_cols
+
+def one_hot_encode(X: pd.DataFrame, categorical_cols: List[str]) -> pd.DataFrame:
+    """One-hot encode non-numeric columns (no-op if none)."""
+    if not categorical_cols:
+        return X
+    return pd.get_dummies(X, columns=categorical_cols, drop_first=True)
