@@ -124,3 +124,38 @@ def one_hot_encode(X: pd.DataFrame, categorical_cols: List[str]) -> pd.DataFrame
     if not categorical_cols:
         return X
     return pd.get_dummies(X, columns=categorical_cols, drop_first=True)
+
+# -----------------------------
+# Split strategy
+# -----------------------------
+def stratified_train_test_split(
+    X: pd.DataFrame, y: pd.Series, test_size: float, random_state: int, n_bins: int = 5
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """
+    Stratify by quantile bins of the continuous target to keep distributional
+    similarity between train and test.
+    """
+    bins = pd.qcut(y, q=n_bins, labels=False, duplicates="drop")
+    return train_test_split(
+        X, y, test_size=test_size, random_state=random_state, stratify=bins
+    )
+
+# -----------------------------
+# Model
+# -----------------------------
+def build_model(
+    n_estimators: int = N_ESTIMATORS, random_state: int = RANDOM_STATE, n_jobs: int = -1
+) -> Pipeline:
+    """Median imputation + RandomForestRegressor."""
+    numeric_imputer = SimpleImputer(strategy="median")
+    preprocessor = ColumnTransformer(
+        transformers=[("num", numeric_imputer, slice(0, None))],  # after OHE, all columns are numeric
+        remainder="drop",
+        verbose_feature_names_out=False,
+    )
+    rf = RandomForestRegressor(
+        n_estimators=n_estimators,
+        random_state=random_state,
+        n_jobs=n_jobs,
+    )
+    return Pipeline(steps=[("preprocess", preprocessor), ("rf", rf)])
