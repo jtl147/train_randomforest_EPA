@@ -2,10 +2,8 @@
 # -*- coding: utf-8 -*-
 
 """
-Task 2 — Optimization Skeleton
-Baseline setup for optimization experiments using RandomForestRegressor.
-This file will be extended in subsequent commits with optimization,
-regularization, and ensemble methods.
+Task 2 — B1 Optimization
+Baseline + RandomizedSearchCV
 """
 
 import argparse
@@ -20,7 +18,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import mean_squared_error, r2_score
-from sklearn.model_selection import TimeSeriesSplit
+from sklearn.model_selection import TimeSeriesSplit, RandomizedSearchCV
 from sklearn.pipeline import Pipeline
 
 # Project constants
@@ -44,7 +42,6 @@ def load_dataset(path: str) -> pd.DataFrame:
     return df
 
 def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Add hour and cyclical encodings if not already present."""
     out = df.copy()
     dt = pd.to_datetime(out[TIME_COL], unit="s", utc=True)
 
@@ -98,10 +95,11 @@ def eval_metrics(model: Pipeline, X_test: pd.DataFrame, y_test: pd.Series) -> di
 # Main
 # ------------------------------
 def main():
-    ap = argparse.ArgumentParser(description="Task 2 — Baseline optimization skeleton")
+    ap = argparse.ArgumentParser(description="Task 2 — B1 Baseline + RandomizedSearchCV")
     ap.add_argument("--data", required=True, type=str, help="Path to dataset CSV")
     ap.add_argument("--outdir", default="artifacts", type=str, help="Output directory")
     ap.add_argument("--cv_splits", default=5, type=int, help="TimeSeriesSplit folds")
+    ap.add_argument("--n_iter", default=50, type=int, help="RandomizedSearch iterations")
     args = ap.parse_args()
 
     out_reports = os.path.join(args.outdir, "reports")
@@ -119,26 +117,69 @@ def main():
     if non_num:
         X = pd.get_dummies(X, columns=non_num, drop_first=True)
 
-    # Pipeline
     pipe = make_pipeline()
-
-    # TimeSeriesSplit baseline
     tscv = TimeSeriesSplit(n_splits=args.cv_splits)
+
+    # --------------------
+    # Baseline evaluation
+    # --------------------
     splits = list(tscv.split(X, y))
     train_idx, test_idx = splits[-1]
     X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
     y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
 
-    model = pipe.fit(X_train, y_train)
-    metrics = eval_metrics(model, X_test, y_test)
+    baseline_model = pipe.fit(X_train, y_train)
+    baseline_metrics = eval_metrics(baseline_model, X_test, y_test)
 
     with open(os.path.join(out_reports, "t2_b1_baseline_metrics.json"), "w", encoding="utf-8") as f:
-        json.dump(metrics, f, indent=2)
+        json.dump(baseline_metrics, f, indent=2)
+    joblib.dump(baseline_model, os.path.join(out_models, "t2_b1_baseline_rf.pkl"))
 
-    joblib.dump(model, os.path.join(out_models, "t2_b1_baseline_rf.pkl"))
+    # ----------------------------
+    # RandomizedSearchCV tuning
+    # ----------------------------
+    param_dist = {
+        "rf__n_estimators": np.arange(100, 1001, 100),
+        "rf__max_depth": [None] + list(np.arange(6, 31, 4)),
+        "rf__min_samples_split": [2, 5, 10, 20],
+        "rf__min_samples_leaf": [1, 2, 4],
+        "rf__max_features": ["sqrt", 0.3, 0.5, 0.7],
+        "rf__bootstrap": [True, False],
+    }
 
-    print("=== Baseline setup complete (no optimization yet) ===")
-    print("Metrics:", metrics)
+    search = RandomizedSearchCV(
+        estimator=pipe,
+        param_distributions=param_dist,
+        n_iter=args.n_iter,
+        scoring="neg_root_mean_squared_error",
+        cv=tscv,
+        n_jobs=-1,
+        random_state=RANDOM_STATE,
+        verbose=1,
+    )
+    search.fit(X, y)
+
+    best_params = search.best_params_
+    best_params_serializable = {
+        k: (int(v) if hasattr(v, "item") else v) for k, v in best_params.items()
+    }
+    with open(os.path.join(out_reports, "t2_b1_random_best_params.json"), "w", encoding="utf-8") as f:
+        json.dump(best_params_serializable, f, indent=2)
+
+    best_model = search.best_estimator_
+    best_model.fit(X_train, y_train)
+    random_metrics = eval_metrics(best_model, X_test, y_test)
+
+    with open(os.path.join(out_reports, "t2_b1_random_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(random_metrics, f, indent=2)
+    joblib.dump(best_model, os.path.join(out_models, "t2_b1_random_rf.pkl"))
+
+    print("=== Baseline metrics ===")
+    print(baseline_metrics)
+    print("\n=== RandomizedSearchCV optimization complete ===")
+    print("Best params:", best_params_serializable)
+    print("Metrics:", random_metrics)
+
 
 if __name__ == "__main__":
     main()
