@@ -188,3 +188,77 @@ def extract_feature_importances(model: Pipeline, feature_names: List[str]) -> pd
         .sort_values("importance", ascending=False)
         .reset_index(drop=True)
     )
+
+# -----------------------------
+# Sample weights (optional)
+# -----------------------------
+def compute_sample_weights(y: pd.Series, power: float = 1.0) -> np.ndarray:
+    """
+    Up-weight larger targets to emphasize tail cases.
+    Set power=0 for uniform weights.
+    """
+    y_norm = (y - y.min()) / (y.max() - y.min() + 1e-9)
+    weights = (1.0 + y_norm) ** power
+    return weights.values
+
+# -----------------------------
+# CLI / Main
+# -----------------------------
+def main():
+    parser = argparse.ArgumentParser(description="Train RandomForest for healthRiskScore.")
+    parser.add_argument("--data", type=str, required=True, help="Path to dataset CSV")
+    parser.add_argument("--outdir", type=str, default="artifacts", help="Output directory")
+    parser.add_argument("--use_weights", action="store_true", help="Use sample weights to emphasize tails")
+    parser.add_argument("--stratify_bins", type=int, default=5, help="Quantile bins for stratified split (>=3)")
+    args = parser.parse_args()
+
+    # Output dirs
+    outdir = args.outdir
+    ensure_dirs([outdir, os.path.join(outdir, "models"), os.path.join(outdir, "reports")])
+
+    # Data
+    df = load_dataset(args.data)
+    df = add_time_features(df)
+
+    # Features/target
+    X, y = split_features_target(df)
+
+    # Encoding
+    _, cat_cols = select_feature_types(X)
+    X_enc = one_hot_encode(X, cat_cols)
+    feature_names = X_enc.columns.tolist()
+
+    # Split
+    X_train, X_test, y_train, y_test = stratified_train_test_split(
+        X_enc, y, test_size=TEST_SIZE, random_state=RANDOM_STATE, n_bins=max(3, args.stratify_bins)
+    )
+
+    # Model
+    model = build_model()
+    fit_kwargs = {}
+    if args.use_weights:
+        fit_kwargs["rf__sample_weight"] = compute_sample_weights(y_train, power=1.0)
+
+    model.fit(X_train, y_train, **fit_kwargs)
+
+    # Evaluate
+    metrics = evaluate(model, X_test, y_test)
+
+    # Persist
+    joblib.dump(model, os.path.join(outdir, "models", "random_forest_healthrisk.pkl"))
+    with open(os.path.join(outdir, "reports", "metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(metrics, f, indent=2)
+
+    fi_df = extract_feature_importances(model, feature_names)
+    fi_df.to_csv(os.path.join(outdir, "reports", "feature_importances.csv"), index=False)
+
+    # Console summary
+    print("=== Training complete ===")
+    print("Metrics:", metrics)
+    if not fi_df.empty:
+        print("\nTop 10 features by importance:")
+        print(fi_df.head(10).to_string(index=False))
+
+if __name__ == "__main__":
+    main()
+
