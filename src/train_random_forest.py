@@ -159,3 +159,34 @@ def build_model(
         n_jobs=n_jobs,
     )
     return Pipeline(steps=[("preprocess", preprocessor), ("rf", rf)])
+
+# -----------------------------
+# Metrics
+# -----------------------------
+def mape(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """Mean Absolute Percentage Error (%). Assumes y_true > 0."""
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
+    return float(np.mean(np.abs((y_true - y_pred) / y_true)) * 100.0)
+
+
+def evaluate(model: Pipeline, X_test: pd.DataFrame, y_test: pd.Series) -> dict:
+    """Return RMSE, MAPE (%), and R² on the test set."""
+    y_pred = model.predict(X_test)
+    rmse = float(np.sqrt(mean_squared_error(y_test, y_pred)))
+    mape_pct = mape(y_test.values, y_pred)
+    r2 = float(r2_score(y_test, y_pred))
+    return {"rmse": rmse, "mape_percent": mape_pct, "r2": r2}
+
+
+def extract_feature_importances(model: Pipeline, feature_names: List[str]) -> pd.DataFrame:
+    """Feature importances as a sorted DataFrame."""
+    rf = model.named_steps["rf"]
+    importances = getattr(rf, "feature_importances_", None)
+    if importances is None:
+        return pd.DataFrame(columns=["feature", "importance"])
+    return (
+        pd.DataFrame({"feature": feature_names, "importance": importances})
+        .sort_values("importance", ascending=False)
+        .reset_index(drop=True)
+    )
