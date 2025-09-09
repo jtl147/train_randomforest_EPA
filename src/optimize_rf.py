@@ -3,7 +3,10 @@
 
 """
 Task 2 — B1 Optimization
-Baseline + RandomizedSearchCV
+Includes:
+- Baseline RandomForest
+- RandomizedSearchCV (broad hyperparameter exploration)
+- GridSearchCV (refinement around random search best)
 """
 
 import argparse
@@ -18,17 +21,16 @@ from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import mean_squared_error, r2_score
-from sklearn.model_selection import TimeSeriesSplit, RandomizedSearchCV
+from sklearn.model_selection import TimeSeriesSplit, RandomizedSearchCV, GridSearchCV
 from sklearn.pipeline import Pipeline
 
-# Project constants
 TARGET = "healthRiskScore"
 TIME_COL = "datetimeEpoch"
 RANDOM_STATE = 42
 
-# ------------------------------
+# -------------------------------------------------------------------
 # Helpers
-# ------------------------------
+# -------------------------------------------------------------------
 def ensure_dirs(paths: List[str]) -> None:
     for p in paths:
         os.makedirs(p, exist_ok=True)
@@ -42,6 +44,7 @@ def load_dataset(path: str) -> pd.DataFrame:
     return df
 
 def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add hour and cyclical encodings if not already present."""
     out = df.copy()
     dt = pd.to_datetime(out[TIME_COL], unit="s", utc=True)
 
@@ -68,6 +71,7 @@ def split_xy(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
     return X, y
 
 def make_pipeline() -> Pipeline:
+    """Pipeline with imputation and RandomForestRegressor."""
     imputer = SimpleImputer(strategy="median")
     pre = ColumnTransformer(
         transformers=[("num", imputer, slice(0, None))],
@@ -91,11 +95,11 @@ def eval_metrics(model: Pipeline, X_test: pd.DataFrame, y_test: pd.Series) -> di
         "r2": float(r2_score(y_test, y_pred)),
     }
 
-# ------------------------------
+# -------------------------------------------------------------------
 # Main
-# ------------------------------
+# -------------------------------------------------------------------
 def main():
-    ap = argparse.ArgumentParser(description="Task 2 — B1 Baseline + RandomizedSearchCV")
+    ap = argparse.ArgumentParser(description="Task 2 — B1 Baseline + Randomized + GridSearchCV")
     ap.add_argument("--data", required=True, type=str, help="Path to dataset CSV")
     ap.add_argument("--outdir", default="artifacts", type=str, help="Output directory")
     ap.add_argument("--cv_splits", default=5, type=int, help="TimeSeriesSplit folds")
@@ -106,7 +110,9 @@ def main():
     out_models = os.path.join(args.outdir, "models")
     ensure_dirs([args.outdir, out_reports, out_models])
 
-    # Load and engineer
+    # -------------------------
+    # Data preparation
+    # -------------------------
     df = load_dataset(args.data)
     df = df.sort_values(TIME_COL)
     df = add_time_features(df)
@@ -120,9 +126,9 @@ def main():
     pipe = make_pipeline()
     tscv = TimeSeriesSplit(n_splits=args.cv_splits)
 
-    # --------------------
-    # Baseline evaluation
-    # --------------------
+    # -------------------------
+    # Baseline
+    # -------------------------
     splits = list(tscv.split(X, y))
     train_idx, test_idx = splits[-1]
     X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
@@ -135,9 +141,9 @@ def main():
         json.dump(baseline_metrics, f, indent=2)
     joblib.dump(baseline_model, os.path.join(out_models, "t2_b1_baseline_rf.pkl"))
 
-    # ----------------------------
-    # RandomizedSearchCV tuning
-    # ----------------------------
+    # -------------------------
+    # RandomizedSearchCV
+    # -------------------------
     param_dist = {
         "rf__n_estimators": np.arange(100, 1001, 100),
         "rf__max_depth": [None] + list(np.arange(6, 31, 4)),
@@ -147,7 +153,7 @@ def main():
         "rf__bootstrap": [True, False],
     }
 
-    search = RandomizedSearchCV(
+    rand_search = RandomizedSearchCV(
         estimator=pipe,
         param_distributions=param_dist,
         n_iter=args.n_iter,
@@ -157,29 +163,75 @@ def main():
         random_state=RANDOM_STATE,
         verbose=1,
     )
-    search.fit(X, y)
+    rand_search.fit(X, y)
 
-    best_params = search.best_params_
-    best_params_serializable = {
-        k: (int(v) if hasattr(v, "item") else v) for k, v in best_params.items()
-    }
+    rand_best = rand_search.best_params_
+    rand_best_serializable = {k: (int(v) if hasattr(v, "item") else v) for k, v in rand_best.items()}
     with open(os.path.join(out_reports, "t2_b1_random_best_params.json"), "w", encoding="utf-8") as f:
-        json.dump(best_params_serializable, f, indent=2)
+        json.dump(rand_best_serializable, f, indent=2)
 
-    best_model = search.best_estimator_
-    best_model.fit(X_train, y_train)
-    random_metrics = eval_metrics(best_model, X_test, y_test)
+    rand_model = rand_search.best_estimator_
+    rand_model.fit(X_train, y_train)
+    rand_metrics = eval_metrics(rand_model, X_test, y_test)
 
     with open(os.path.join(out_reports, "t2_b1_random_metrics.json"), "w", encoding="utf-8") as f:
-        json.dump(random_metrics, f, indent=2)
-    joblib.dump(best_model, os.path.join(out_models, "t2_b1_random_rf.pkl"))
+        json.dump(rand_metrics, f, indent=2)
+    joblib.dump(rand_model, os.path.join(out_models, "t2_b1_random_rf.pkl"))
 
+    # -------------------------
+    # GridSearchCV
+    # -------------------------
+    # Focus only on two key parameters: n_estimators and max_depth
+    def around(val, step, low=None, high=None):
+        if val is None:
+            return [None]
+        base = int(val)
+        return sorted(set([
+            max(low if low is not None else base, base - step),
+            base,
+            min(high if high is not None else base, base + step),
+        ]))
+
+    grid_params = {
+        "rf__n_estimators": around(rand_best.get("rf__n_estimators", 300), 100, 100, 500),
+        "rf__max_depth": ([None] if rand_best.get("rf__max_depth") is None
+                          else around(rand_best["rf__max_depth"], 2, 4, 20)),
+    }
+
+    grid_search = GridSearchCV(
+        estimator=pipe,
+        param_grid=grid_params,
+        scoring="neg_root_mean_squared_error",
+        cv=tscv,
+        n_jobs=-1,
+        verbose=1,
+    )
+    grid_search.fit(X, y)
+
+    grid_best = grid_search.best_params_
+    grid_best_serializable = {k: (int(v) if hasattr(v, "item") else v) for k, v in grid_best.items()}
+    with open(os.path.join(out_reports, "t2_b1_grid_best_params.json"), "w", encoding="utf-8") as f:
+        json.dump(grid_best_serializable, f, indent=2)
+
+    grid_model = grid_search.best_estimator_
+    grid_model.fit(X_train, y_train)
+    grid_metrics = eval_metrics(grid_model, X_test, y_test)
+
+    with open(os.path.join(out_reports, "t2_b1_grid_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(grid_metrics, f, indent=2)
+    joblib.dump(grid_model, os.path.join(out_models, "t2_b1_grid_rf.pkl"))
+
+    # -------------------------
+    # Console summary
+    # -------------------------
     print("=== Baseline metrics ===")
     print(baseline_metrics)
-    print("\n=== RandomizedSearchCV optimization complete ===")
-    print("Best params:", best_params_serializable)
-    print("Metrics:", random_metrics)
-
+    print("\n=== RandomizedSearchCV ===")
+    print("Best params:", rand_best_serializable)
+    print("Metrics:", rand_metrics)
+    print("\n=== GridSearchCV ===")
+    print("Best params:", grid_best_serializable)
+    print("Metrics:", grid_metrics)
 
 if __name__ == "__main__":
     main()

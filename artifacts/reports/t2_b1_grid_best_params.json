@@ -1,0 +1,4 @@
+{
+  "rf__max_depth": 14,
+  "rf__n_estimators": 800
+}
