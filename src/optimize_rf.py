@@ -18,7 +18,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor, ExtraTreesRegressor, VotingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.model_selection import TimeSeriesSplit, RandomizedSearchCV, GridSearchCV
@@ -242,6 +242,34 @@ def main():
     print("\n=== Regularization #1 (max_depth) ===")
     print(f"max_depth: {reg_max_depth}")
     print("Metrics:", reg1_metrics)
+
+    # -------------------------
+    # Regularization #2: min_samples_leaf
+    # -------------------------
+    # Controls the minimum number of samples required to form a leaf node.
+    # Larger values reduce overfitting by preventing very small, high-variance leaves.
+    # If previous searches suggested a value, reuse it; otherwise, default to 2.
+    if isinstance(grid_best, dict) and "rf__min_samples_leaf" in grid_best:
+        reg_min_leaf = int(grid_best["rf__min_samples_leaf"])
+    elif isinstance(rand_best, dict) and "rf__min_samples_leaf" in rand_best:
+        reg_min_leaf = int(rand_best["rf__min_samples_leaf"])
+    else:
+        reg_min_leaf = 2
+
+    reg2_model = make_pipeline()
+    reg2_model.set_params(rf__min_samples_leaf=reg_min_leaf)
+
+    reg2_model.fit(X_train, y_train)
+    reg2_metrics = eval_metrics(reg2_model, X_test, y_test)
+
+    with open(os.path.join(out_reports, "t2_b2_reg2_minleaf_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(reg2_metrics, f, indent=2)
+
+    joblib.dump(reg2_model, os.path.join(out_models, "t2_b2_reg2_minleaf_rf.pkl"))
+
+    print("\n=== Regularization #2 (min_samples_leaf) ===")
+    print(f"min_samples_leaf: {reg_min_leaf}")
+    print("Metrics:", reg2_metrics)
 
     # -------------------------
     # Console summary
