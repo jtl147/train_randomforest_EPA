@@ -222,6 +222,28 @@ def main():
     joblib.dump(grid_model, os.path.join(out_models, "t2_b1_grid_rf.pkl"))
 
     # -------------------------
+    # Regularization: max_depth
+    # -------------------------
+    # Use depth from grid-search if available; otherwise fall back to a safe cap.
+    reg_max_depth = grid_best.get("rf__max_depth", 12) if isinstance(grid_best, dict) else 12
+
+    reg1_model = make_pipeline()
+    # Set only the regularization knob; keep other defaults
+    reg1_model.set_params(rf__max_depth=reg_max_depth)
+
+    reg1_model.fit(X_train, y_train)
+    reg1_metrics = eval_metrics(reg1_model, X_test, y_test)
+
+    with open(os.path.join(out_reports, "t2_b2_reg1_maxdepth_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(reg1_metrics, f, indent=2)
+
+    joblib.dump(reg1_model, os.path.join(out_models, "t2_b2_reg1_maxdepth_rf.pkl"))
+
+    print("\n=== Regularization #1 (max_depth) ===")
+    print(f"max_depth: {reg_max_depth}")
+    print("Metrics:", reg1_metrics)
+
+    # -------------------------
     # Console summary
     # -------------------------
     print("=== Baseline metrics ===")
