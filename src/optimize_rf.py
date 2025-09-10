@@ -18,11 +18,13 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor, ExtraTreesRegressor, VotingRegressor
+from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor, ExtraTreesRegressor, VotingRegressor, StackingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.model_selection import TimeSeriesSplit, RandomizedSearchCV, GridSearchCV
 from sklearn.pipeline import Pipeline
+from sklearn.linear_model import Ridge
+
 
 TARGET = "healthRiskScore"
 TIME_COL = "datetimeEpoch"
@@ -272,7 +274,7 @@ def main():
     print("Metrics:", reg2_metrics)
 
     # -------------------------
-    # Ensemble #1: VotingRegressor
+    # Ensemble: VotingRegressor
     # -------------------------
     # Combine diverse models to reduce variance/bias via averaging.
     # Each base model uses the same preprocessing to prevent leakage.
@@ -313,6 +315,48 @@ def main():
 
     print("\n=== Ensemble #1 (VotingRegressor) ===")
     print("Metrics:", ens1_metrics)
+
+    # -------------------------
+    # Ensemble: StackingRegressor
+    # -------------------------
+    # Stack diverse base learners; meta-learner fits on out-of-fold predictions (cv=3).
+
+    def build_pipe_with(estimator) -> Pipeline:
+        imputer = SimpleImputer(strategy="median")
+        pre = ColumnTransformer(
+            transformers=[("num", imputer, slice(0, None))],
+            remainder="drop",
+            verbose_feature_names_out=False,
+        )
+        return Pipeline(steps=[("preprocess", pre), ("est", estimator)])
+
+    st_rf = build_pipe_with(RandomForestRegressor(
+        n_estimators=300, max_depth=14, n_jobs=-1, random_state=RANDOM_STATE
+    ))
+    st_et = build_pipe_with(ExtraTreesRegressor(
+        n_estimators=300, max_depth=14, n_jobs=-1, random_state=RANDOM_STATE
+    ))
+    st_gbr = build_pipe_with(GradientBoostingRegressor(
+        n_estimators=200, max_depth=3, random_state=RANDOM_STATE
+    ))
+
+    stack = StackingRegressor(
+        estimators=[("rf", st_rf), ("et", st_et), ("gbr", st_gbr)],
+        final_estimator=Ridge(alpha=1.0, random_state=RANDOM_STATE),
+        cv=3,
+        passthrough=False
+    )
+
+    stack.fit(X_train, y_train)
+    ens2_metrics = eval_metrics(stack, X_test, y_test)
+
+    with open(os.path.join(out_reports, "t2_b3_ens2_stacking_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(ens2_metrics, f, indent=2)
+
+    joblib.dump(stack, os.path.join(out_models, "t2_b3_ens2_stacking.pkl"))
+
+    print("\n=== Ensemble #2 (StackingRegressor) ===")
+    print("Metrics:", ens2_metrics)
 
     # -------------------------
     # Console summary
