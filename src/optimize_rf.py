@@ -272,6 +272,49 @@ def main():
     print("Metrics:", reg2_metrics)
 
     # -------------------------
+    # Ensemble #1: VotingRegressor
+    # -------------------------
+    # Combine diverse models to reduce variance/bias via averaging.
+    # Each base model uses the same preprocessing to prevent leakage.
+
+    def build_pipe_with(estimator) -> Pipeline:
+        imputer = SimpleImputer(strategy="median")
+        pre = ColumnTransformer(
+            transformers=[("num", imputer, slice(0, None))],
+            remainder="drop",
+            verbose_feature_names_out=False,
+        )
+        return Pipeline(steps=[("preprocess", pre), ("est", estimator)])
+
+    # Base learners with lightweight configurations to keep runtime reasonable
+    vr_rf = build_pipe_with(RandomForestRegressor(
+        n_estimators=300, max_depth=14, n_jobs=-1, random_state=RANDOM_STATE
+    ))
+    vr_et = build_pipe_with(ExtraTreesRegressor(
+        n_estimators=300, max_depth=14, n_jobs=-1, random_state=RANDOM_STATE
+    ))
+    vr_gbr = build_pipe_with(GradientBoostingRegressor(
+        n_estimators=200, max_depth=3, random_state=RANDOM_STATE
+    ))
+
+    voting = VotingRegressor(estimators=[
+        ("rf", vr_rf),
+        ("et", vr_et),
+        ("gbr", vr_gbr),
+    ])
+
+    voting.fit(X_train, y_train)
+    ens1_metrics = eval_metrics(voting, X_test, y_test)
+
+    with open(os.path.join(out_reports, "t2_b3_ens1_voting_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(ens1_metrics, f, indent=2)
+
+    joblib.dump(voting, os.path.join(out_models, "t2_b3_ens1_voting.pkl"))
+
+    print("\n=== Ensemble #1 (VotingRegressor) ===")
+    print("Metrics:", ens1_metrics)
+
+    # -------------------------
     # Console summary
     # -------------------------
     print("=== Baseline metrics ===")
