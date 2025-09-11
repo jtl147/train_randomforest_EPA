@@ -97,6 +97,12 @@ def eval_metrics(model: Pipeline, X_test: pd.DataFrame, y_test: pd.Series) -> di
         "r2": float(r2_score(y_test, y_pred)),
     }
 
+def add_result(results_store: list, model_name: str, metrics: dict) -> None:
+    """Append a standardized metrics record for later aggregation."""
+    rec = {"model": model_name}
+    rec.update({k: float(v) for k, v in metrics.items()})
+    results_store.append(rec)
+
 # -------------------------------------------------------------------
 # Main
 # -------------------------------------------------------------------
@@ -111,6 +117,7 @@ def main():
     out_reports = os.path.join(args.outdir, "reports")
     out_models = os.path.join(args.outdir, "models")
     ensure_dirs([args.outdir, out_reports, out_models])
+    all_results = []
 
     # -------------------------
     # Data preparation
@@ -142,6 +149,8 @@ def main():
     with open(os.path.join(out_reports, "t2_b1_baseline_metrics.json"), "w", encoding="utf-8") as f:
         json.dump(baseline_metrics, f, indent=2)
     joblib.dump(baseline_model, os.path.join(out_models, "t2_b1_baseline_rf.pkl"))
+    add_result(all_results, "Baseline_RF", baseline_metrics)
+
 
     # -------------------------
     # RandomizedSearchCV
@@ -179,6 +188,7 @@ def main():
     with open(os.path.join(out_reports, "t2_b1_random_metrics.json"), "w", encoding="utf-8") as f:
         json.dump(rand_metrics, f, indent=2)
     joblib.dump(rand_model, os.path.join(out_models, "t2_b1_random_rf.pkl"))
+    add_result(all_results, "RandomizedSearch_RF", rand_metrics)
 
     # -------------------------
     # GridSearchCV
@@ -222,6 +232,7 @@ def main():
     with open(os.path.join(out_reports, "t2_b1_grid_metrics.json"), "w", encoding="utf-8") as f:
         json.dump(grid_metrics, f, indent=2)
     joblib.dump(grid_model, os.path.join(out_models, "t2_b1_grid_rf.pkl"))
+    add_result(all_results, "GridSearch_RF", grid_metrics)
 
     # -------------------------
     # Regularization: max_depth
@@ -240,6 +251,7 @@ def main():
         json.dump(reg1_metrics, f, indent=2)
 
     joblib.dump(reg1_model, os.path.join(out_models, "t2_b2_reg1_maxdepth_rf.pkl"))
+    add_result(all_results, "Regularized_RF_max_depth", reg1_metrics)
 
     print("\n=== Regularization #1 (max_depth) ===")
     print(f"max_depth: {reg_max_depth}")
@@ -268,6 +280,7 @@ def main():
         json.dump(reg2_metrics, f, indent=2)
 
     joblib.dump(reg2_model, os.path.join(out_models, "t2_b2_reg2_minleaf_rf.pkl"))
+    add_result(all_results, "Regularized_RF_min_samples_leaf", reg2_metrics)
 
     print("\n=== Regularization #2 (min_samples_leaf) ===")
     print(f"min_samples_leaf: {reg_min_leaf}")
@@ -312,6 +325,7 @@ def main():
         json.dump(ens1_metrics, f, indent=2)
 
     joblib.dump(voting, os.path.join(out_models, "t2_b3_ens1_voting.pkl"))
+    add_result(all_results, "Ensemble_Voting", ens1_metrics)
 
     print("\n=== Ensemble #1 (VotingRegressor) ===")
     print("Metrics:", ens1_metrics)
@@ -354,9 +368,36 @@ def main():
         json.dump(ens2_metrics, f, indent=2)
 
     joblib.dump(stack, os.path.join(out_models, "t2_b3_ens2_stacking.pkl"))
+    add_result(all_results, "Ensemble_Stacking", ens2_metrics)
 
     print("\n=== Ensemble #2 (StackingRegressor) ===")
     print("Metrics:", ens2_metrics)
+
+    # -------------------------
+    # Aggregate metrics for reporting
+    # -------------------------
+    agg_df = pd.DataFrame(all_results)
+    agg_df.to_csv(os.path.join(out_reports, "t2_c1_all_metrics.csv"), index=False)
+    with open(os.path.join(out_reports, "t2_c1_all_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(all_results, f, indent=2)
+
+    # Before/After comparison vs. Baseline_RF
+    baseline_row = agg_df.loc[agg_df["model"] == "Baseline_RF"].iloc[0]
+    base_rmse = baseline_row["rmse"]
+    base_mape = baseline_row["mape_percent"]
+    base_r2   = baseline_row["r2"]
+
+    comp = agg_df.copy()
+    comp["rmse_delta"] = comp["rmse"] - base_rmse          # negative is better
+    comp["mape_delta"] = comp["mape_percent"] - base_mape   # negative is better
+    comp["r2_delta"]   = comp["r2"] - base_r2               # positive is better
+
+    comp = comp.sort_values(["rmse", "mape_percent", "r2"], ascending=[True, True, False])
+    comp["is_best"] = comp.index == comp.index[0]
+
+    comp.to_csv(os.path.join(out_reports, "t2_c2_comparison.csv"), index=False)
+    with open(os.path.join(out_reports, "t2_c2_comparison.json"), "w", encoding="utf-8") as f:
+        json.dump(comp.to_dict(orient="records"), f, indent=2)
 
     # -------------------------
     # Console summary
